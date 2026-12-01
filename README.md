@@ -1,5 +1,7 @@
 # Advent of Code 2026 in Zig
 
+Workspace setup was created with AI assistance, all solutions are programmed by hand.
+
 Requires Zig 0.17 (`brew install zig zls`).
 
 ## One-time setup
