@@ -1,0 +1,9 @@
+.zig-cache/
+zig-out/
+
+# Puzzle inputs are personal and the AoC author asks that they not be shared.
+input/*
+!input/.gitkeep
+
+.aoc-session
+.aoc-user-agent

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Advent of Code helper. Day defaults to today's puzzle (puzzles unlock at midnight US Eastern).
+set -euo pipefail
+
+YEAR=2026
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
+usage() {
+  cat <<EOF
+Usage: ./aoc <command> [day] [args]
+
+  new    [day]               scaffold src/days/dayNN.zig and fetch the input
+  run    [day] [file] [-r]   solve with input/dayNN.txt (or [file]); -r = ReleaseFast
+  test   [day]               run the example tests in the day file
+  watch  [day]               rerun tests + solution whenever a file changes
+  all    [-r]                run every day
+  fetch  [day]               download input/dayNN.txt
+  open   [day]               open the puzzle in your browser
+  submit [day] <part> <answer>
+
+Fetching and submitting need your adventofcode.com session cookie in
+\$AOC_SESSION or in a .aoc-session file in this directory. Put your contact
+info for the User-Agent header in \$AOC_USER_AGENT or .aoc-user-agent.
+EOF
+}
+
+die() { echo "aoc: $*" >&2; exit 1; }
+
+session() {
+  if [[ -n "${AOC_SESSION:-}" ]]; then echo "$AOC_SESSION"
+  elif [[ -f .aoc-session ]]; then tr -d '[:space:]' < .aoc-session
+  else die "no session cookie: set AOC_SESSION or create .aoc-session (see README)"
+  fi
+}
+
+# AoC asks automated tools to identify themselves; put your contact info in
+# $AOC_USER_AGENT or a .aoc-user-agent file in this directory.
+if [[ -n "${AOC_USER_AGENT:-}" ]]; then UA="$AOC_USER_AGENT"
+elif [[ -f .aoc-user-agent ]]; then UA="$(head -n1 .aoc-user-agent)"
+else UA="aoc-$YEAR zig workspace (curl)"
+fi
+aoc_curl() { local s; s=$(session) || exit 1; curl -fsS -A "$UA" -b "session=$s" "$@"; }
+
+cmd="${1:-}"; [[ -n "$cmd" ]] || { usage; exit 1; }; shift
+if [[ "${1:-}" =~ ^[0-9]+$ ]]; then day=$((10#$1)); shift; else day=$(TZ=America/New_York date +%-d); fi
+(( day >= 1 && day <= 25 )) || die "day must be between 1 and 25"
+dd=$(printf "%02d" "$day")
+src="src/days/day$dd.zig"
+input="input/day$dd.txt"
+url="https://adventofcode.com/$YEAR/day/$day"
+
+release_flag() { for a in "$@"; do [[ "$a" == "-r" || "$a" == "--release" ]] && { echo "-Doptimize=ReleaseFast"; return; }; done; }
+
+fetch() {
+  [[ -s "$input" ]] && { echo "$input already exists"; return; }
+  mkdir -p input
+  if aoc_curl "$url/input" -o "$input.tmp"; then
+    mv "$input.tmp" "$input"; echo "fetched $input ($(wc -l < "$input" | tr -d ' ') lines)"
+  else
+    rm -f "$input.tmp"; die "could not fetch $url/input (puzzle not unlocked yet, or session expired?)"
+  fi
+}
+
+case "$cmd" in
+  new)
+    mkdir -p src/days
+    if [[ -e "$src" ]]; then echo "$src already exists"
+    else sed -e "s/{{DAY}}/$day/g" -e "s/{{YEAR}}/$YEAR/g" templates/day.zig > "$src"; echo "created $src"
+    fi
+    fetch || true
+    echo "puzzle: $url"
+    ;;
+  run)
+    file=""; for a in "$@"; do [[ "$a" == -* ]] || file="$a"; done
+    zig build run -Dday="$day" $(release_flag "$@") -- ${file:+"$file"}
+    ;;
+  test)  zig build test -Dday="$day" --summary failures ;;
+  watch) zig build test run -Dday="$day" --watch --summary failures ;;
+  all)   zig build run $(release_flag "$@") ;;
+  fetch) fetch ;;
+  open)  open "$url" 2>/dev/null || xdg-open "$url" ;;
+  submit)
+    [[ $# -eq 2 ]] || die "usage: ./aoc submit [day] <part> <answer>"
+    part="$1"; answer="$2"
+    [[ "$part" == 1 || "$part" == 2 ]] || die "part must be 1 or 2"
+    response=$(aoc_curl -X POST --data-urlencode "level=$part" --data-urlencode "answer=$answer" "$url/answer")
+    # Print the <article> message without HTML tags.
+    printf '%s\n' "$response" | tr '\n' ' ' | sed -E 's/.*<article>(.*)<\/article>.*/\1/; s/<[^>]+>//g; s/  +/ /g'
+    ;;
+  -h|--help|help) usage ;;
+  *) usage; exit 1 ;;
+esac
